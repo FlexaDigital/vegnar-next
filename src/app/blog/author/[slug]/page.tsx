@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation';
 import Script from 'next/script';
 import AuthorProfilePage from '@/components/Blog/AuthorProfilePage';
 import { Article, Category } from '@/components/Blog/BlogPage';
-import { getAuthorProfile, KNOWN_AUTHORS, AuthorProfile } from '@/lib/authors';
+import { fetchAllAuthors, fetchAuthorBySlugOrId } from '@/lib/authors';
 import { SITE_CONFIG } from '@/lib/constants';
 import { decodeAndStripHtml } from '@/utils/wordpress';
 
@@ -13,18 +13,30 @@ interface PageProps {
   }>;
 }
 
+interface WordPressPostSummary {
+  id: number;
+  slug: string;
+  title?: { rendered?: string };
+  excerpt?: { rendered?: string };
+  _embedded?: {
+    'wp:featuredmedia'?: Array<{ source_url?: string }>;
+    'wp:term'?: Array<Array<{ name?: string }>>;
+  };
+}
+
 const PUBLIC_SITE_URL = SITE_CONFIG.BASE_URL;
 
 async function fetchAuthorArticles(authorId: number): Promise<Article[]> {
+  if (authorId <= 0) {
+    return [];
+  }
+
   const timeout = 25000;
   try {
     const controller = new AbortController();
     const id = setTimeout(() => controller.abort(), timeout);
 
-    const url =
-      authorId > 0
-        ? `https://cms.vegnar.com/wp-json/wp/v2/posts?author=${authorId}&_embed=wp:featuredmedia,wp:term,author&_fields=id,slug,title,excerpt,date,author,_links,_embedded&per_page=100`
-        : `https://cms.vegnar.com/wp-json/wp/v2/posts?_embed=wp:featuredmedia,wp:term,author&_fields=id,slug,title,excerpt,date,author,_links,_embedded&per_page=100`;
+    const url = `${SITE_CONFIG.CMS_URL}/wp-json/wp/v2/posts?author=${authorId}&_embed=wp:featuredmedia,wp:term,author&_fields=id,slug,title,excerpt,date,author,_links,_embedded&per_page=100`;
 
     const res = await fetch(url, {
       signal: controller.signal,
@@ -38,9 +50,9 @@ async function fetchAuthorArticles(authorId: number): Promise<Article[]> {
       return [];
     }
 
-    const data = await res.json();
+    const data: WordPressPostSummary[] = await res.json();
 
-    return data.map((post: any) => ({
+    return data.map((post) => ({
       id: post.id,
       title: decodeAndStripHtml(post.title?.rendered || ''),
       summary: decodeAndStripHtml(post.excerpt?.rendered || '').slice(0, 120) + '...',
@@ -61,12 +73,12 @@ async function fetchAuthorArticles(authorId: number): Promise<Article[]> {
 
 async function fetchCategories(): Promise<Category[]> {
   try {
-    const res = await fetch('https://cms.vegnar.com/wp-json/wp/v2/categories?per_page=100', {
+    const res = await fetch(`${SITE_CONFIG.CMS_URL}/wp-json/wp/v2/categories?per_page=100`, {
       next: { revalidate: 300 },
     });
     if (!res.ok) return [];
-    const data = await res.json();
-    return data.filter((cat: any) => cat.count > 0);
+    const data: Category[] = await res.json();
+    return data.filter((cat) => cat.count > 0);
   } catch (err) {
     console.error('Error fetching categories:', err);
     return [];
@@ -75,7 +87,14 @@ async function fetchCategories(): Promise<Category[]> {
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { slug } = await params;
-  const author = getAuthorProfile(slug);
+  const author = await fetchAuthorBySlugOrId(slug);
+
+  if (!author) {
+    return {
+      title: 'Author Not Found | Vegnar Green',
+      description: 'The requested author profile could not be found.',
+    };
+  }
 
   const title = `${author.name} — Author at Vegnar Green`;
   const description = `Read articles, eco-tableware innovations, and green packaging insights by ${author.name} on the Vegnar Green Blog.`;
@@ -113,18 +132,17 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
 export default async function AuthorPage({ params }: PageProps) {
   const { slug } = await params;
-  const author = getAuthorProfile(slug);
+  const [author, allAuthors, categories] = await Promise.all([
+    fetchAuthorBySlugOrId(slug),
+    fetchAllAuthors(),
+    fetchCategories(),
+  ]);
 
   if (!author) {
     notFound();
   }
 
-  const [articles, categories] = await Promise.all([
-    fetchAuthorArticles(author.id),
-    fetchCategories(),
-  ]);
-
-  const allAuthors = Object.values(KNOWN_AUTHORS);
+  const articles = await fetchAuthorArticles(author.id);
 
   const jsonLd = {
     '@context': 'https://schema.org',

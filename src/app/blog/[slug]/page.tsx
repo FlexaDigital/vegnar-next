@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import BlogArticle from '@/components/Blog/BlogArticle';
 import { Post } from '@/types/blog';
 import { SITE_CONFIG } from '@/lib/constants';
+import { getAuthorFromPost } from '@/lib/authors';
 
 interface PageProps {
   params: Promise<{
@@ -108,7 +109,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
       creator: '@VegnarGreens',
       site: '@VegnarGreens'
     },
-    authors: [{ name: post?._embedded?.author?.[0]?.name || 'Vegnar Green' }],
+    authors: [{ name: getAuthorFromPost(post).name || 'Vegnar Green' }],
     robots: { index: true, follow: true }
   };
 }
